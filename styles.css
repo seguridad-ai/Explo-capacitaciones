@@ -9292,3 +9292,22 @@ body.modal-open{
     grid-column:auto;
   }
 }
+
+
+/* ============================================================
+   ETAPA 17F.2 · EXPORTACIÓN PDF DEL GANTT
+   ============================================================ */
+
+.planning-gantt-pdf-btn{
+  white-space:nowrap;
+}
+
+@media(max-width:760px){
+  .planning-gantt-controls{
+    flex-wrap:wrap;
+  }
+
+  .planning-gantt-pdf-btn{
+    width:100%;
+  }
+}

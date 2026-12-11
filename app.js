@@ -2633,6 +2633,432 @@ function renderPlanningGantt() {
   setTimeout(()=>{syncPlanningGanttScroll();scrollPlanningGanttToday(false);},0);
 }
 
+
+function planningPdfSafeFileName(value) {
+  return String(value || 'Diagrama_Gantt')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g,'')
+    .replace(/[^a-zA-Z0-9_-]+/g,'_')
+    .replace(/_+/g,'_')
+    .replace(/^_|_$/g,'')
+    .slice(0,120) || 'Diagrama_Gantt';
+}
+
+function planningPdfMonthName(monthIndex) {
+  return ['Enero','Febrero','Marzo','Abril','Mayo','Junio','Julio','Agosto','Septiembre','Octubre','Noviembre','Diciembre'][monthIndex] || '';
+}
+
+function planningPdfActivityColor(activity) {
+  const sit=planningActivitySituation(activity);
+  if (activity.tipo==='HITO') return [192,0,0];
+  if (sit.code==='ATRASADO') return [217,83,79];
+  if (sit.code==='COMPLETADO') return [71,143,94];
+  if (sit.code==='BLOQUEADO') return [135,145,158];
+  if (sit.code==='EN_PROCESO') return [78,121,177];
+  return [132,166,211];
+}
+
+function planningPdfProgressColor(activity) {
+  const sit=planningActivitySituation(activity);
+  if (sit.code==='ATRASADO') return [170,34,34];
+  if (sit.code==='COMPLETADO') return [31,111,62];
+  return [45,86,139];
+}
+
+function planningPdfDrawDiamond(doc,cx,cy,size,fillColor) {
+  doc.setFillColor(...fillColor);
+  doc.setDrawColor(...fillColor);
+  doc.lines(
+    [[size,size],[size,-size],[-size,-size],[-size,size]],
+    cx-size,
+    cy,
+    [1,1],
+    'F',
+    true
+  );
+}
+
+function planningPdfDrawHeader(doc,project,logo,pageNo,totalPages,segmentStart,segmentEnd) {
+  const pageWidth=doc.internal.pageSize.getWidth();
+  const margin=12;
+
+  doc.setDrawColor(220,226,234);
+  doc.setLineWidth(.3);
+  doc.roundedRect(margin,8,pageWidth-margin*2,29,2,2,'S');
+
+  if (logo) {
+    try { doc.addImage(logo,'JPEG',margin+3,11,31,18); } catch {}
+  }
+
+  doc.setTextColor(192,0,0);
+  doc.setFont('helvetica','bold');
+  doc.setFontSize(7.5);
+  doc.text('EXPLO DRILLING PERÚ S.R.L.',pageWidth/2,14,{align:'center'});
+
+  doc.setTextColor(24,42,65);
+  doc.setFontSize(15);
+  doc.text('DIAGRAMA DE GANTT - PLANIFICACIÓN',pageWidth/2,21,{align:'center'});
+
+  doc.setFont('helvetica','normal');
+  doc.setFontSize(8);
+  doc.setTextColor(92,105,123);
+  doc.text('Sistema Integrado de Gestión',pageWidth/2,27,{align:'center'});
+
+  doc.setFont('helvetica','bold');
+  doc.setFontSize(9.5);
+  doc.setTextColor(26,43,64);
+  const projectLines=doc.splitTextToSize(String(project.nombre || 'Proyecto de planificación'),pageWidth-95);
+  doc.text(projectLines.slice(0,2),pageWidth/2,33,{align:'center'});
+
+  const y=42;
+  const progress=planningProjectProgress(project.id);
+  const fields=[
+    ['Categoría',planningCategoryLabel(project.categoria)],
+    ['Prioridad',planningPriorityLabel(project.prioridad)],
+    ['Responsable',project.responsable_nombre || '—'],
+    ['Periodo',`${formatDatePE(project.fecha_inicio)} - ${formatDatePE(project.fecha_fin)}`],
+    ['Avance general',`${progress}%`]
+  ];
+
+  const widths=[42,42,88,68,45];
+  let x=margin;
+  fields.forEach(([label,value],i)=>{
+    const w=widths[i];
+    doc.setFillColor(247,249,252);
+    doc.setDrawColor(223,229,236);
+    doc.rect(x,y,w,13,'FD');
+    doc.setFont('helvetica','bold');
+    doc.setFontSize(5.8);
+    doc.setTextColor(102,116,135);
+    doc.text(label.toUpperCase(),x+2,y+4);
+    doc.setFont('helvetica','bold');
+    doc.setFontSize(7);
+    doc.setTextColor(35,53,75);
+    const lines=doc.splitTextToSize(String(value || '—'),w-4);
+    doc.text(lines.slice(0,2),x+2,y+8);
+    x+=w;
+  });
+
+  const objective=String(project.objetivo || '').trim();
+  if (objective) {
+    doc.setFillColor(255,249,249);
+    doc.setDrawColor(238,207,207);
+    doc.rect(margin,y+16,pageWidth-margin*2,13,'FD');
+    doc.setFont('helvetica','bold');
+    doc.setFontSize(5.8);
+    doc.setTextColor(192,0,0);
+    doc.text('OBJETIVO',margin+2,y+20);
+    doc.setFont('helvetica','normal');
+    doc.setFontSize(6.2);
+    doc.setTextColor(69,79,94);
+    const objectiveLines=doc.splitTextToSize(objective,pageWidth-margin*2-24);
+    doc.text(objectiveLines.slice(0,2),margin+21,y+20);
+  }
+
+  doc.setFont('helvetica','normal');
+  doc.setFontSize(6);
+  doc.setTextColor(105,116,132);
+  doc.text(
+    `Periodo mostrado: ${formatDatePE(planningIsoDate(segmentStart))} - ${formatDatePE(planningIsoDate(segmentEnd))}`,
+    margin,
+    74
+  );
+  doc.text(`Página ${pageNo} de ${totalPages}`,pageWidth-margin,74,{align:'right'});
+}
+
+function planningPdfDrawFooter(doc,pageNo,totalPages) {
+  const pageWidth=doc.internal.pageSize.getWidth();
+  const pageHeight=doc.internal.pageSize.getHeight();
+  const margin=12;
+  const generated=new Date().toLocaleString('es-PE');
+
+  doc.setDrawColor(218,224,232);
+  doc.line(margin,pageHeight-10,pageWidth-margin,pageHeight-10);
+
+  doc.setFont('helvetica','normal');
+  doc.setFontSize(5.8);
+  doc.setTextColor(116,126,141);
+  doc.text(
+    'Explo Drilling Perú S.R.L. · Sistema Integrado de Gestión · Reporte generado desde el aplicativo de Planificación',
+    margin,
+    pageHeight-6
+  );
+  doc.text(`Generado: ${generated}`,pageWidth/2,pageHeight-6,{align:'center'});
+  doc.text(`Página ${pageNo} de ${totalPages}`,pageWidth-margin,pageHeight-6,{align:'right'});
+}
+
+function planningPdfMonthSegments(startDate,endDate) {
+  const segments=[];
+  let cursor=new Date(startDate);
+  while (cursor<=endDate) {
+    const month=cursor.getMonth();
+    const year=cursor.getFullYear();
+    const segStart=new Date(cursor);
+    let segEnd=new Date(year,month+1,0);
+    if (segEnd>endDate) segEnd=new Date(endDate);
+    const days=Math.floor((segEnd-segStart)/86400000)+1;
+    segments.push({start:segStart,end:segEnd,days,label:`${planningPdfMonthName(month)} ${year}`});
+    cursor=planningAddDays(segEnd,1);
+  }
+  return segments;
+}
+
+function planningPdfDrawGanttPage(doc,project,segmentStart,segmentEnd,activityChunk) {
+  const pageWidth=doc.internal.pageSize.getWidth();
+  const margin=12;
+  const leftWidth=94;
+  const gridX=margin+leftWidth;
+  const gridWidth=pageWidth-margin-gridX;
+  const timelineTop=79;
+  const monthHeaderH=7;
+  const dayHeaderH=9;
+  const rowH=11.5;
+  const days=Math.floor((segmentEnd-segmentStart)/86400000)+1;
+  const dayW=gridWidth/days;
+  const rowsTop=timelineTop+monthHeaderH+dayHeaderH;
+
+  doc.setFillColor(241,244,248);
+  doc.setDrawColor(211,219,228);
+  doc.rect(margin,timelineTop,leftWidth,monthHeaderH+dayHeaderH,'FD');
+  doc.setFont('helvetica','bold');
+  doc.setFontSize(6.5);
+  doc.setTextColor(44,61,82);
+  doc.text('ACTIVIDAD / RESPONSABLE',margin+3,timelineTop+10);
+
+  const monthSegments=planningPdfMonthSegments(segmentStart,segmentEnd);
+  let monthX=gridX;
+  monthSegments.forEach(seg=>{
+    const width=seg.days*dayW;
+    doc.setFillColor(230,235,242);
+    doc.setDrawColor(205,214,224);
+    doc.rect(monthX,timelineTop,width,monthHeaderH,'FD');
+    doc.setFont('helvetica','bold');
+    doc.setFontSize(5.8);
+    doc.setTextColor(54,69,88);
+    doc.text(seg.label,monthX+width/2,timelineTop+4.8,{align:'center'});
+    monthX+=width;
+  });
+
+  for (let i=0;i<days;i++) {
+    const d=planningAddDays(segmentStart,i);
+    const x=gridX+i*dayW;
+    const weekend=[0,6].includes(d.getDay());
+    doc.setFillColor(...(weekend?[248,249,251]:[255,255,255]));
+    doc.setDrawColor(222,227,233);
+    doc.rect(x,timelineTop+monthHeaderH,dayW,dayHeaderH,'FD');
+
+    doc.setFont('helvetica','normal');
+    doc.setFontSize(dayW<7 ? 4.5 : 5.2);
+    doc.setTextColor(80,93,111);
+    doc.text(
+      `${String(d.getDate()).padStart(2,'0')}/${String(d.getMonth()+1).padStart(2,'0')}`,
+      x+dayW/2,
+      timelineTop+monthHeaderH+5.7,
+      {align:'center'}
+    );
+  }
+
+  const today=new Date();
+  today.setHours(0,0,0,0);
+  if (today>=segmentStart && today<=segmentEnd) {
+    const todayIndex=Math.floor((today-segmentStart)/86400000);
+    const tx=gridX+todayIndex*dayW+dayW/2;
+    doc.setDrawColor(192,0,0);
+    doc.setLineWidth(.7);
+    doc.line(tx,timelineTop,tx,rowsTop+activityChunk.length*rowH);
+    doc.setFillColor(192,0,0);
+    doc.rect(Math.max(gridX,tx-4),timelineTop-4,8,4,'F');
+    doc.setFont('helvetica','bold');
+    doc.setFontSize(4.8);
+    doc.setTextColor(255,255,255);
+    doc.text('HOY',Math.max(gridX+4,tx),timelineTop-1,{align:'center'});
+  }
+
+  activityChunk.forEach((activity,rowIndex)=>{
+    const y=rowsTop+rowIndex*rowH;
+
+    if (rowIndex%2===1) {
+      doc.setFillColor(250,251,253);
+      doc.rect(margin,y,pageWidth-margin*2,rowH,'F');
+    }
+
+    doc.setDrawColor(225,230,236);
+    doc.rect(margin,y,leftWidth,rowH,'S');
+
+    const name=activity.tipo==='HITO' ? `HITO - ${activity.nombre}` : activity.nombre;
+    doc.setFont('helvetica','bold');
+    doc.setFontSize(5.8);
+    doc.setTextColor(41,56,75);
+    const nameLines=doc.splitTextToSize(String(name || 'Actividad'),leftWidth-22);
+    doc.text(nameLines.slice(0,1),margin+2,y+4);
+
+    doc.setFont('helvetica','normal');
+    doc.setFontSize(4.8);
+    doc.setTextColor(105,117,133);
+    const deps=planningDependencyNames(activity.id);
+    const meta=[
+      activity.responsable_nombre || 'Sin responsable',
+      deps.length ? `Depende de: ${deps.join(', ')}` : '',
+      `${Number(activity.progreso||0)}%`
+    ].filter(Boolean).join(' · ');
+    const metaLines=doc.splitTextToSize(meta,leftWidth-4);
+    doc.text(metaLines.slice(0,2),margin+2,y+7.2);
+
+    for (let i=0;i<days;i++) {
+      const d=planningAddDays(segmentStart,i);
+      const x=gridX+i*dayW;
+      doc.setFillColor(...([0,6].includes(d.getDay())?[249,250,252]:[255,255,255]));
+      doc.setDrawColor(232,235,240);
+      doc.rect(x,y,dayW,rowH,'FD');
+    }
+
+    const aStart=planningParseDate(activity.fecha_inicio);
+    const aEnd=planningParseDate(activity.fecha_fin);
+    if (!aStart || !aEnd || aEnd<segmentStart || aStart>segmentEnd) return;
+
+    const visibleStart=aStart<segmentStart ? segmentStart : aStart;
+    const visibleEnd=aEnd>segmentEnd ? segmentEnd : aEnd;
+    const startIndex=Math.floor((visibleStart-segmentStart)/86400000);
+    const endIndex=Math.floor((visibleEnd-segmentStart)/86400000);
+    const x=gridX+startIndex*dayW;
+    const width=Math.max(dayW*.6,(endIndex-startIndex+1)*dayW);
+    const color=planningPdfActivityColor(activity);
+
+    if (activity.tipo==='HITO') {
+      planningPdfDrawDiamond(doc,x+dayW/2,y+rowH/2,Math.min(2.8,dayW*.28),color);
+    } else {
+      doc.setFillColor(...color);
+      doc.setDrawColor(...color);
+      doc.roundedRect(x+0.7,y+2,width-1.4,rowH-4,1.2,1.2,'FD');
+
+      const progress=Math.max(0,Math.min(100,Number(activity.progreso||0)));
+      if (progress>0) {
+        doc.setFillColor(...planningPdfProgressColor(activity));
+        const progressWidth=(width-1.4)*(progress/100);
+        if (progressWidth>1) {
+          doc.roundedRect(x+0.7,y+2,progressWidth,rowH-4,1.2,1.2,'F');
+        }
+      }
+
+      if (width>16) {
+        doc.setFont('helvetica','bold');
+        doc.setFontSize(4.8);
+        doc.setTextColor(255,255,255);
+        doc.text(`${progress}%`,x+width/2,y+7,{align:'center'});
+      }
+    }
+  });
+
+  const legendY=rowsTop+activityChunk.length*rowH+5;
+  doc.setFont('helvetica','normal');
+  doc.setFontSize(5.2);
+  doc.setTextColor(90,101,117);
+
+  doc.setFillColor(132,166,211);
+  doc.roundedRect(margin,legendY-2,7,3,1,1,'F');
+  doc.text('Tarea',margin+9,legendY);
+
+  doc.setFillColor(45,86,139);
+  doc.roundedRect(margin+27,legendY-2,7,3,1,1,'F');
+  doc.text('Avance',margin+36,legendY);
+
+  planningPdfDrawDiamond(doc,margin+64,legendY-.5,1.6,[192,0,0]);
+  doc.text('Hito',margin+68,legendY);
+
+  doc.setDrawColor(192,0,0);
+  doc.setLineWidth(.6);
+  doc.line(margin+87,legendY-3,margin+87,legendY+1);
+  doc.text('Hoy',margin+90,legendY);
+}
+
+async function downloadPlanningGanttPdf() {
+  const project=planningProjects.find(x=>x.id===activePlanningProjectId);
+  const activities=planningActivitiesFor(activePlanningProjectId).filter(x=>x.estado!=='CANCELADO');
+
+  if (!project) {
+    planningMessage('No hay un proyecto de planificación seleccionado.');
+    return;
+  }
+
+  if (!activities.length) {
+    planningMessage('Agrega al menos una actividad antes de generar el PDF.');
+    return;
+  }
+
+  if (!window.jspdf?.jsPDF) {
+    planningMessage('No se cargó el generador PDF. Actualiza la página e inténtalo nuevamente.');
+    return;
+  }
+
+  const button=document.getElementById('planningGanttPdfButton');
+  const oldText=button?.textContent || '📄 Descargar PDF';
+  if (button) {
+    button.disabled=true;
+    button.textContent='Generando PDF…';
+  }
+
+  try {
+    const {jsPDF}=window.jspdf;
+    const doc=new jsPDF({
+      orientation:'landscape',
+      unit:'mm',
+      format:'a3',
+      compress:true
+    });
+
+    let logo=null;
+    try { logo=await imageToDataUrl('assets/logo-explo.jpg'); } catch(err) { console.warn('Logo PDF:',err); }
+
+    const projectStart=planningParseDate(project.fecha_inicio);
+    const projectEnd=planningParseDate(project.fecha_fin);
+
+    if (!projectStart || !projectEnd || projectEnd<projectStart) {
+      throw new Error('El periodo general del proyecto no es válido.');
+    }
+
+    const daySegments=[];
+    let cursor=new Date(projectStart);
+    while (cursor<=projectEnd) {
+      const segStart=new Date(cursor);
+      let segEnd=planningAddDays(segStart,30);
+      if (segEnd>projectEnd) segEnd=new Date(projectEnd);
+      daySegments.push({start:segStart,end:segEnd});
+      cursor=planningAddDays(segEnd,1);
+    }
+
+    const activityChunks=[];
+    const rowsPerPage=16;
+    for (let i=0;i<activities.length;i+=rowsPerPage) {
+      activityChunks.push(activities.slice(i,i+rowsPerPage));
+    }
+
+    const totalPages=daySegments.length*activityChunks.length;
+    let pageNo=0;
+
+    for (const segment of daySegments) {
+      for (const chunk of activityChunks) {
+        pageNo++;
+        if (pageNo>1) doc.addPage('a3','landscape');
+
+        planningPdfDrawHeader(doc,project,logo,pageNo,totalPages,segment.start,segment.end);
+        planningPdfDrawGanttPage(doc,project,segment.start,segment.end,chunk);
+        planningPdfDrawFooter(doc,pageNo,totalPages);
+      }
+    }
+
+    doc.save(`Gantt_${planningPdfSafeFileName(project.nombre)}.pdf`);
+    planningMessage('PDF del Gantt generado correctamente.','success');
+  } catch(err) {
+    console.error(err);
+    planningMessage(err?.message || 'No fue posible generar el PDF del Gantt.');
+  } finally {
+    if (button) {
+      button.disabled=false;
+      button.textContent=oldText;
+    }
+  }
+}
+
 function scrollPlanningGanttToday(force=true) {
   const p=planningProjects.find(x=>x.id===activePlanningProjectId);const scroller=document.getElementById('planningGanttTimelineScroll');if(!p||!scroller)return;const today=new Date();today.setHours(0,0,0,0);const start=planningParseDate(p.fecha_inicio);const end=planningParseDate(p.fecha_fin);if(today<start||today>end){if(force)scroller.scrollLeft=0;return;}const left=Math.max(0,Math.round((today-start)/86400000)*planningZoomDayWidth()-scroller.clientWidth/2);scroller.scrollLeft=left;document.querySelectorAll('.planning-gantt-row .planning-gantt-timeline').forEach(el=>el.parentElement?.querySelector('.planning-gantt-timeline'));const bodyScrollers=document.querySelectorAll('.planning-gantt-timeline');bodyScrollers.forEach(el=>{el.style.transform=`translateX(${-scroller.scrollLeft}px)`;});
 }
@@ -4007,6 +4433,7 @@ document.getElementById('planningActivityProgress')?.addEventListener('input',e=
 document.querySelectorAll('[data-planning-detail-view]').forEach(b=>b.addEventListener('click',()=>switchPlanningDetailView(b.dataset.planningDetailView)));
 document.querySelectorAll('[data-gantt-zoom]').forEach(b=>b.addEventListener('click',()=>{planningGanttZoom=b.dataset.ganttZoom;document.querySelectorAll('[data-gantt-zoom]').forEach(x=>x.classList.toggle('active',x===b));renderPlanningGantt();setTimeout(syncPlanningGanttScroll,0);}));
 document.getElementById('planningGanttTodayButton')?.addEventListener('click',()=>scrollPlanningGanttToday(true));
+document.getElementById('planningGanttPdfButton')?.addEventListener('click',downloadPlanningGanttPdf);
 document.getElementById('planningSearch')?.addEventListener('input',renderPlanningProjectList);
 document.getElementById('planningStatusFilter')?.addEventListener('change',renderPlanningProjectList);
 document.getElementById('planningCategoryFilter')?.addEventListener('change',renderPlanningProjectList);

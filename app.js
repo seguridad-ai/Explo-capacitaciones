@@ -2971,6 +2971,303 @@ function planningPdfDrawGanttPage(doc,project,segmentStart,segmentEnd,activityCh
   doc.text('Hoy',margin+90,legendY);
 }
 
+
+function planningPdfSituationColors(code) {
+  return {
+    ATRASADO:{fill:[255,232,232],text:[165,30,30]},
+    COMPLETADO:{fill:[226,245,233],text:[28,111,61]},
+    EN_PROCESO:{fill:[230,238,252],text:[42,91,164]},
+    BLOQUEADO:{fill:[236,239,243],text:[95,105,119]},
+    PENDIENTE:{fill:[255,244,216],text:[139,88,0]},
+    CANCELADO:{fill:[238,240,243],text:[102,111,123]}
+  }[code] || {fill:[239,242,246],text:[79,91,108]};
+}
+
+function planningPdfDrawActivityListHeader(doc,project,logo) {
+  const pageWidth=doc.internal.pageSize.getWidth();
+  const margin=12;
+
+  doc.setDrawColor(220,226,234);
+  doc.setLineWidth(.3);
+  doc.roundedRect(margin,8,pageWidth-margin*2,29,2,2,'S');
+
+  if (logo) {
+    try { doc.addImage(logo,'JPEG',margin+3,11,31,18); } catch {}
+  }
+
+  doc.setTextColor(192,0,0);
+  doc.setFont('helvetica','bold');
+  doc.setFontSize(7.5);
+  doc.text('EXPLO DRILLING PERÚ S.R.L.',pageWidth/2,14,{align:'center'});
+
+  doc.setTextColor(24,42,65);
+  doc.setFontSize(15);
+  doc.text('LISTA DE ACTIVIDADES - PLANIFICACIÓN',pageWidth/2,21,{align:'center'});
+
+  doc.setFont('helvetica','normal');
+  doc.setFontSize(8);
+  doc.setTextColor(92,105,123);
+  doc.text('Sistema Integrado de Gestión',pageWidth/2,27,{align:'center'});
+
+  doc.setFont('helvetica','bold');
+  doc.setFontSize(9.5);
+  doc.setTextColor(26,43,64);
+  const projectLines=doc.splitTextToSize(String(project.nombre || 'Proyecto de planificación'),pageWidth-95);
+  doc.text(projectLines.slice(0,2),pageWidth/2,33,{align:'center'});
+
+  const y=42;
+  const progress=planningProjectProgress(project.id);
+  const activities=planningActivitiesFor(project.id).filter(x=>x.estado!=='CANCELADO');
+  const completed=activities.filter(x=>planningActivitySituation(x).code==='COMPLETADO').length;
+  const overdue=activities.filter(x=>planningActivitySituation(x).code==='ATRASADO').length;
+
+  const fields=[
+    ['Categoría',planningCategoryLabel(project.categoria)],
+    ['Prioridad',planningPriorityLabel(project.prioridad)],
+    ['Responsable',project.responsable_nombre || '—'],
+    ['Periodo',`${formatDatePE(project.fecha_inicio)} - ${formatDatePE(project.fecha_fin)}`],
+    ['Avance',`${progress}%`],
+    ['Actividades',`${activities.length} · ${completed} compl. · ${overdue} atras.`]
+  ];
+
+  const widths=[38,38,76,61,29,52];
+  let x=margin;
+
+  fields.forEach(([label,value],i)=>{
+    const w=widths[i];
+    doc.setFillColor(247,249,252);
+    doc.setDrawColor(223,229,236);
+    doc.rect(x,y,w,13,'FD');
+    doc.setFont('helvetica','bold');
+    doc.setFontSize(5.6);
+    doc.setTextColor(102,116,135);
+    doc.text(label.toUpperCase(),x+2,y+4);
+    doc.setFont('helvetica','bold');
+    doc.setFontSize(6.8);
+    doc.setTextColor(35,53,75);
+    const lines=doc.splitTextToSize(String(value || '—'),w-4);
+    doc.text(lines.slice(0,2),x+2,y+8);
+    x+=w;
+  });
+
+  const objective=String(project.objetivo || '').trim();
+  if (objective) {
+    doc.setFillColor(255,249,249);
+    doc.setDrawColor(238,207,207);
+    doc.rect(margin,y+16,pageWidth-margin*2,13,'FD');
+    doc.setFont('helvetica','bold');
+    doc.setFontSize(5.8);
+    doc.setTextColor(192,0,0);
+    doc.text('OBJETIVO',margin+2,y+20);
+    doc.setFont('helvetica','normal');
+    doc.setFontSize(6.2);
+    doc.setTextColor(69,79,94);
+    const lines=doc.splitTextToSize(objective,pageWidth-margin*2-24);
+    doc.text(lines.slice(0,2),margin+21,y+20);
+  }
+
+  doc.setFont('helvetica','normal');
+  doc.setFontSize(5.8);
+  doc.setTextColor(112,122,136);
+  doc.text(
+    'Reporte dinámico generado desde el aplicativo de Planificación. No corresponde a un formato controlado del SIG.',
+    margin,
+    74
+  );
+}
+
+function planningPdfDrawActivityListFooter(doc,pageNo,totalPages) {
+  const pageWidth=doc.internal.pageSize.getWidth();
+  const pageHeight=doc.internal.pageSize.getHeight();
+  const margin=12;
+
+  doc.setDrawColor(218,224,232);
+  doc.line(margin,pageHeight-10,pageWidth-margin,pageHeight-10);
+
+  doc.setFont('helvetica','normal');
+  doc.setFontSize(5.7);
+  doc.setTextColor(116,126,141);
+  doc.text(
+    'Explo Drilling Perú S.R.L. · Sistema Integrado de Gestión · Reporte generado desde el aplicativo de Planificación',
+    margin,
+    pageHeight-6
+  );
+  doc.text(
+    `Generado: ${new Date().toLocaleString('es-PE')}`,
+    pageWidth/2,
+    pageHeight-6,
+    {align:'center'}
+  );
+  doc.text(`Página ${pageNo} de ${totalPages}`,pageWidth-margin,pageHeight-6,{align:'right'});
+}
+
+async function downloadPlanningActivityListPdf() {
+  const project=planningProjects.find(x=>x.id===activePlanningProjectId);
+  const activities=planningActivitiesFor(activePlanningProjectId).filter(x=>x.estado!=='CANCELADO');
+
+  if (!project) {
+    planningMessage('No hay un proyecto de planificación seleccionado.');
+    return;
+  }
+
+  if (!activities.length) {
+    planningMessage('No existen actividades para exportar.');
+    return;
+  }
+
+  if (!window.jspdf?.jsPDF) {
+    planningMessage('No se cargó el generador PDF. Actualiza la página e inténtalo nuevamente.');
+    return;
+  }
+
+  const button=document.getElementById('planningActivityListPdfButton');
+  const oldText=button?.textContent || '📄 Descargar PDF';
+
+  if (button) {
+    button.disabled=true;
+    button.textContent='Generando PDF…';
+  }
+
+  try {
+    const {jsPDF}=window.jspdf;
+    const doc=new jsPDF({
+      orientation:'landscape',
+      unit:'mm',
+      format:'a3',
+      compress:true
+    });
+
+    if (typeof doc.autoTable!=='function') {
+      throw new Error('No se cargó el componente de tablas PDF.');
+    }
+
+    let logo=null;
+    try {
+      logo=await imageToDataUrl('assets/logo-explo.jpg');
+    } catch(err) {
+      console.warn('Logo PDF:',err);
+    }
+
+    const rows=activities.map((activity,index)=>{
+      const deps=planningDependencyNames(activity.id);
+      const situation=planningActivitySituation(activity);
+
+      return {
+        raw:activity,
+        situation,
+        cells:[
+          activity.orden || index+1,
+          activity.nombre || 'Actividad',
+          activity.tipo==='HITO'?'Hito':'Tarea',
+          activity.responsable_nombre || '—',
+          formatDatePE(activity.fecha_inicio),
+          formatDatePE(activity.fecha_fin),
+          deps.length ? deps.join('\n') : '—',
+          `${Number(activity.progreso||0)}%`,
+          situation.label
+        ]
+      };
+    });
+
+    doc.autoTable({
+      startY:79,
+      margin:{top:79,right:12,bottom:16,left:12},
+      theme:'grid',
+      head:[[
+        'N°',
+        'Actividad / entregable',
+        'Tipo',
+        'Responsable',
+        'Inicio',
+        'Fin',
+        'Dependencias',
+        'Avance',
+        'Situación'
+      ]],
+      body:rows.map(x=>x.cells),
+      styles:{
+        font:'helvetica',
+        fontSize:6.2,
+        cellPadding:2.2,
+        valign:'middle',
+        lineColor:[222,227,233],
+        lineWidth:.2,
+        textColor:[50,64,83],
+        overflow:'linebreak'
+      },
+      headStyles:{
+        fillColor:[31,49,72],
+        textColor:[255,255,255],
+        fontStyle:'bold',
+        fontSize:6.4,
+        halign:'center',
+        valign:'middle',
+        minCellHeight:9
+      },
+      alternateRowStyles:{
+        fillColor:[249,250,252]
+      },
+      columnStyles:{
+        0:{cellWidth:12,halign:'center'},
+        1:{cellWidth:78,fontStyle:'bold'},
+        2:{cellWidth:19,halign:'center'},
+        3:{cellWidth:45},
+        4:{cellWidth:23,halign:'center'},
+        5:{cellWidth:23,halign:'center'},
+        6:{cellWidth:62},
+        7:{cellWidth:20,halign:'center'},
+        8:{cellWidth:31,halign:'center'}
+      },
+      willDrawPage:()=>{
+        planningPdfDrawActivityListHeader(doc,project,logo);
+      },
+      didParseCell:(data)=>{
+        if (data.section!=='body') return;
+        const row=rows[data.row.index];
+        if (!row) return;
+
+        if (data.column.index===8) {
+          const colors=planningPdfSituationColors(row.situation.code);
+          data.cell.styles.fillColor=colors.fill;
+          data.cell.styles.textColor=colors.text;
+          data.cell.styles.fontStyle='bold';
+        }
+
+        if (data.column.index===7) {
+          const progress=Number(row.raw.progreso||0);
+          data.cell.styles.textColor=
+            progress>=100 ? [28,111,61]
+            : progress>0 ? [45,86,139]
+            : [89,101,118];
+          data.cell.styles.fontStyle='bold';
+        }
+
+        if (row.raw.tipo==='HITO' && data.column.index===2) {
+          data.cell.styles.textColor=[192,0,0];
+          data.cell.styles.fontStyle='bold';
+        }
+      }
+    });
+
+    const totalPages=doc.getNumberOfPages();
+    for (let pageNo=1;pageNo<=totalPages;pageNo++) {
+      doc.setPage(pageNo);
+      planningPdfDrawActivityListFooter(doc,pageNo,totalPages);
+    }
+
+    doc.save(`Lista_Actividades_${planningPdfSafeFileName(project.nombre)}.pdf`);
+    planningMessage('PDF de la lista de actividades generado correctamente.','success');
+  } catch(err) {
+    console.error(err);
+    planningMessage(err?.message || 'No fue posible generar el PDF de actividades.');
+  } finally {
+    if (button) {
+      button.disabled=false;
+      button.textContent=oldText;
+    }
+  }
+}
+
 async function downloadPlanningGanttPdf() {
   const project=planningProjects.find(x=>x.id===activePlanningProjectId);
   const activities=planningActivitiesFor(activePlanningProjectId).filter(x=>x.estado!=='CANCELADO');
@@ -4434,6 +4731,7 @@ document.querySelectorAll('[data-planning-detail-view]').forEach(b=>b.addEventLi
 document.querySelectorAll('[data-gantt-zoom]').forEach(b=>b.addEventListener('click',()=>{planningGanttZoom=b.dataset.ganttZoom;document.querySelectorAll('[data-gantt-zoom]').forEach(x=>x.classList.toggle('active',x===b));renderPlanningGantt();setTimeout(syncPlanningGanttScroll,0);}));
 document.getElementById('planningGanttTodayButton')?.addEventListener('click',()=>scrollPlanningGanttToday(true));
 document.getElementById('planningGanttPdfButton')?.addEventListener('click',downloadPlanningGanttPdf);
+document.getElementById('planningActivityListPdfButton')?.addEventListener('click',downloadPlanningActivityListPdf);
 document.getElementById('planningSearch')?.addEventListener('input',renderPlanningProjectList);
 document.getElementById('planningStatusFilter')?.addEventListener('change',renderPlanningProjectList);
 document.getElementById('planningCategoryFilter')?.addEventListener('change',renderPlanningProjectList);

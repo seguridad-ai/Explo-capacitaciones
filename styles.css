@@ -9311,3 +9311,33 @@ body.modal-open{
     width:100%;
   }
 }
+
+
+/* ============================================================
+   ETAPA 17F.3 · PDF LISTA DE ACTIVIDADES
+   ============================================================ */
+
+.planning-list-toolbar{
+  display:flex;
+  justify-content:space-between;
+  align-items:center;
+  gap:12px;
+  margin-bottom:12px;
+}
+
+.planning-list-toolbar h3{
+  margin:3px 0 0;
+  color:#1e3149;
+  font-size:13px;
+}
+
+@media(max-width:650px){
+  .planning-list-toolbar{
+    align-items:flex-start;
+    flex-direction:column;
+  }
+
+  .planning-list-toolbar .primary-btn{
+    width:100%;
+  }
+}

@@ -3030,7 +3030,9 @@ function planningPdfDrawActivityListHeader(doc,project,logo) {
     ['Actividades',`${activities.length} · ${completed} compl. · ${overdue} atras.`]
   ];
 
-  const widths=[38,38,76,61,29,52];
+  // A3 horizontal: 420 mm - 24 mm de márgenes = 396 mm útiles.
+  // Los bloques informativos ocupan ahora todo el ancho disponible.
+  const widths=[48,48,95,75,45,85];
   let x=margin;
 
   fields.forEach(([label,value],i)=>{
@@ -3207,16 +3209,19 @@ async function downloadPlanningActivityListPdf() {
       alternateRowStyles:{
         fillColor:[249,250,252]
       },
+      // El ancho total suma 396 mm, exactamente el ancho útil del A3 horizontal.
+      // Así la tabla llega hasta el margen derecho y se elimina el espacio vacío.
+      tableWidth:396,
       columnStyles:{
         0:{cellWidth:12,halign:'center'},
-        1:{cellWidth:78,fontStyle:'bold'},
-        2:{cellWidth:19,halign:'center'},
-        3:{cellWidth:45},
-        4:{cellWidth:23,halign:'center'},
-        5:{cellWidth:23,halign:'center'},
-        6:{cellWidth:62},
-        7:{cellWidth:20,halign:'center'},
-        8:{cellWidth:31,halign:'center'}
+        1:{cellWidth:100,fontStyle:'bold'},
+        2:{cellWidth:20,halign:'center'},
+        3:{cellWidth:48},
+        4:{cellWidth:24,halign:'center'},
+        5:{cellWidth:24,halign:'center'},
+        6:{cellWidth:95},
+        7:{cellWidth:22,halign:'center'},
+        8:{cellWidth:51,halign:'center'}
       },
       willDrawPage:()=>{
         planningPdfDrawActivityListHeader(doc,project,logo);
